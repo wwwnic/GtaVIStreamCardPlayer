@@ -8,9 +8,9 @@
 namespace gp {
 
 std::vector<uint8_t> LumaOf(const Frame& frame) {
+    if (frame.pixels.size() < FrameByteSize(frame.format, frame.width, frame.height)) return {};
     const size_t count = static_cast<size_t>(frame.width) * frame.height;
     std::vector<uint8_t> luma(count);
-    if (frame.pixels.size() < FrameByteSize(frame.format, frame.width, frame.height)) return {};
     if (frame.format == PixelFormat::NV12) {
         std::memcpy(luma.data(), frame.pixels.data(), count);  // the Y plane comes first
     } else {
@@ -19,11 +19,11 @@ std::vector<uint8_t> LumaOf(const Frame& frame) {
     return luma;
 }
 
-std::vector<std::string> FindQrTexts(const uint8_t* grey, int width, int height) {
-    std::vector<std::string> texts;
-    if (!grey || width <= 0 || height <= 0) return texts;
+std::vector<FoundQr> FindQrCodes(const uint8_t* grey, int width, int height) {
+    std::vector<FoundQr> found;
+    if (!grey || width <= 0 || height <= 0) return found;
     const std::unique_ptr<quirc, decltype(&quirc_destroy)> q(quirc_new(), quirc_destroy);
-    if (!q || quirc_resize(q.get(), width, height) < 0) return texts;
+    if (!q || quirc_resize(q.get(), width, height) < 0) return found;
     std::memcpy(quirc_begin(q.get(), nullptr, nullptr), grey, static_cast<size_t>(width) * height);
     quirc_end(q.get());
     // Large: kept off the stack.
@@ -38,15 +38,21 @@ std::vector<std::string> FindQrTexts(const uint8_t* grey, int width, int height)
             error = quirc_decode(code.get(), data.get());
         }
         if (error != QUIRC_SUCCESS) continue;
-        texts.emplace_back(reinterpret_cast<const char*>(data->payload), static_cast<size_t>(data->payload_len));
+        FoundQr qr;
+        qr.text.assign(reinterpret_cast<const char*>(data->payload), static_cast<size_t>(data->payload_len));
+        for (int c = 0; c < 4; c++) {
+            qr.corners[c * 2] = static_cast<float>(code->corners[c].x) / static_cast<float>(width);
+            qr.corners[c * 2 + 1] = static_cast<float>(code->corners[c].y) / static_cast<float>(height);
+        }
+        found.push_back(std::move(qr));
     }
-    return texts;
+    return found;
 }
 
-std::vector<std::string> FindQrTexts(const Frame& frame) {
+std::vector<FoundQr> FindQrCodes(const Frame& frame) {
     const std::vector<uint8_t> luma = LumaOf(frame);
     if (luma.empty()) return {};
-    return FindQrTexts(luma.data(), static_cast<int>(frame.width), static_cast<int>(frame.height));
+    return FindQrCodes(luma.data(), static_cast<int>(frame.width), static_cast<int>(frame.height));
 }
 
 namespace {
@@ -58,6 +64,14 @@ bool StartsWithNoCase(std::string_view text, std::string_view prefix) {
         if (c != prefix[i]) return false;
     }
     return true;
+}
+
+bool IsHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+// RFC 3986 unreserved and reserved characters ('%' is checked apart).
+bool IsUrlCharacter(char c) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return true;
+    return std::string_view("-._~:/?#[]@!$&'()*+,;=").find(c) != std::string_view::npos;
 }
 }  // namespace
 
@@ -74,12 +88,40 @@ std::optional<std::string> LinkIn(std::string_view text) {
     } else {
         return std::nullopt;
     }
-    if (text.size() == rest) return std::nullopt;  // no host
-    for (const char c : text) {
-        const auto byte = static_cast<unsigned char>(c);
-        if (byte <= 0x20 || byte == 0x7F) return std::nullopt;
+    // A host: something before the path, query or fragment begins.
+    if (text.size() == rest || std::string_view("/?#").find(text[rest]) != std::string_view::npos) return std::nullopt;
+    for (size_t i = 0; i < text.size(); i++) {
+        if (text[i] == '%') {
+            if (i + 2 >= text.size() || !IsHex(text[i + 1]) || !IsHex(text[i + 2])) return std::nullopt;
+            i += 2;
+        } else if (!IsUrlCharacter(text[i])) {
+            return std::nullopt;
+        }
     }
     return std::string(text);
+}
+
+std::optional<size_t> QrPicker::Start(size_t found) {
+    found_ = found;
+    marked_.reset();
+    if (found > 0) marked_ = 0;
+    return marked_;
+}
+
+std::optional<size_t> QrPicker::Next() {
+    if (!marked_) return std::nullopt;
+    if (*marked_ + 1 >= found_) {
+        marked_.reset();  // past the last one: cancelled
+    } else {
+        marked_ = *marked_ + 1;
+    }
+    return marked_;
+}
+
+std::optional<size_t> QrPicker::Chosen() {
+    const std::optional<size_t> chosen = marked_;
+    marked_.reset();
+    return chosen;
 }
 
 }  // namespace gp

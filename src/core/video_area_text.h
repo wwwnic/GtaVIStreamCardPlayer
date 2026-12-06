@@ -2,6 +2,7 @@
 // The drawing itself is the Presenter's (Presenter::ShowText).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 
@@ -27,6 +28,10 @@ struct VideoAreaText {
     bool Empty() const { return headline.empty() && detail.empty(); }
     bool operator==(const VideoAreaText&) const = default;
 };
+
+// A four-cornered outline over the picture (the QR code the Q key marks):
+// x0, y0, x1, y1, ... clockwise, as fractions of the picture's width and height.
+using PictureQuad = std::array<float, 8>;
 
 // Font sizes and margins, in pixels, for a Video Area of this size.
 struct TextSizes {

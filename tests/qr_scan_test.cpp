@@ -120,23 +120,41 @@ Grid EncodeQr(const std::string& text) {
     return dark;
 }
 
-// A YUY2 frame, mid-grey, with the code drawn at (left, top), `scale` pixels
-// a module, white quiet zone of four modules, limited-range black and white.
-gp::Frame FrameWith(const Grid& code, uint32_t width, uint32_t height, int left, int top, int scale) {
+Grid Mirrored(const Grid& code) {
+    Grid mirrored{};
+    for (int y = 0; y < kSize; y++)
+        for (int x = 0; x < kSize; x++) mirrored[y][x] = code[x][y];  // across the main diagonal
+    return mirrored;
+}
+
+// A mid-grey frame of this format.
+gp::Frame GreyFrame(gp::PixelFormat format, uint32_t width, uint32_t height) {
     gp::Frame frame;
     frame.width = width;
     frame.height = height;
-    frame.format = gp::PixelFormat::YUY2;
-    frame.pixels.assign(gp::FrameByteSize(frame.format, width, height), 128);  // grey, neutral colour
+    frame.format = format;
+    frame.pixels.assign(gp::FrameByteSize(format, width, height), 128);  // grey, neutral colour
+    return frame;
+}
+
+// Draws the code at (left, top), `scale` pixels a module, with a white quiet
+// zone of four modules, limited-range black and white.
+void Draw(gp::Frame& frame, const Grid& code, int left, int top, int scale) {
     const int quiet = 4 * scale, side = kSize * scale + 2 * quiet;
+    const size_t step = frame.format == gp::PixelFormat::YUY2 ? 2 : 1;
     for (int y = 0; y < side; y++) {
         for (int x = 0; x < side; x++) {
             const int mx = (x - quiet) / scale, my = (y - quiet) / scale;
             const bool inside = x >= quiet && y >= quiet && mx < kSize && my < kSize;
             const uint8_t luma = inside && code[my][mx] ? 16 : 235;
-            frame.pixels[(static_cast<size_t>(top + y) * width + left + x) * 2] = luma;
+            frame.pixels[(static_cast<size_t>(top + y) * frame.width + left + x) * step] = luma;
         }
     }
+}
+
+gp::Frame FrameWith(const Grid& code, uint32_t width, uint32_t height, int left, int top, int scale) {
+    gp::Frame frame = GreyFrame(gp::PixelFormat::YUY2, width, height);
+    Draw(frame, code, left, top, scale);
     return frame;
 }
 
@@ -161,38 +179,109 @@ TEST_CASE("LumaOf takes Y from YUY2 and the Y plane of NV12") {
     CHECK(gp::LumaOf(nv12).empty());
 }
 
-TEST_CASE("A QR code in the Feed is read, wherever and however big it is") {
+TEST_CASE("A QR code in the Feed is read, wherever and however big it is, with its corners") {
     const std::string url = "https://ex.com/ab";
     const Grid code = EncodeQr(url);
     for (const auto [left, top, scale] : {std::array{20, 30, 4}, std::array{700, 400, 10}, std::array{1500, 800, 6}}) {
         CAPTURE(left);
         const gp::Frame frame = FrameWith(code, 1920, 1080, left, top, scale);
-        const std::vector<std::string> texts = gp::FindQrTexts(frame);
-        REQUIRE(texts.size() == 1);
-        CHECK(texts[0] == url);
-        CHECK(gp::LinkIn(texts[0]) == url);
+        const std::vector<gp::FoundQr> codes = gp::FindQrCodes(frame);
+        REQUIRE(codes.size() == 1);
+        CHECK(codes[0].text == url);
+        CHECK(gp::LinkIn(codes[0].text) == url);
+        // Top left corner, as fractions of the picture (within a module).
+        const float quiet = 4.0f * scale;
+        CHECK(codes[0].corners[0] == doctest::Approx((left + quiet) / 1920.0f).epsilon(0.01));
+        CHECK(codes[0].corners[1] == doctest::Approx((top + quiet) / 1080.0f).epsilon(0.01));
+        // Clockwise: the second corner is to the right of the first.
+        CHECK(codes[0].corners[2] > codes[0].corners[0]);
     }
 }
 
-TEST_CASE("No QR code: nothing found") {
-    gp::Frame frame;
-    frame.width = 640;
-    frame.height = 360;
-    frame.format = gp::PixelFormat::NV12;
-    frame.pixels.assign(gp::FrameByteSize(frame.format, 640, 360), 100);
-    CHECK(gp::FindQrTexts(frame).empty());
-    CHECK(gp::FindQrTexts(nullptr, 0, 0).empty());
+TEST_CASE("A mirrored QR code is read too") {
+    const gp::Frame frame = FrameWith(Mirrored(EncodeQr("https://ex.com/m")), 640, 360, 100, 50, 6);
+    const std::vector<gp::FoundQr> codes = gp::FindQrCodes(frame);
+    REQUIRE(codes.size() == 1);
+    CHECK(codes[0].text == "https://ex.com/m");
 }
 
-TEST_CASE("LinkIn opens only http and https links") {
-    CHECK(gp::LinkIn("https://www.nintendo.com/x?y=1") == std::string("https://www.nintendo.com/x?y=1"));
+TEST_CASE("An NV12 Feed is read the same way, and two codes are both found") {
+    gp::Frame frame = GreyFrame(gp::PixelFormat::NV12, 1280, 720);
+    Draw(frame, EncodeQr("https://a.co/1"), 60, 60, 8);
+    Draw(frame, EncodeQr("plain text"), 800, 300, 8);
+    std::vector<gp::FoundQr> codes = gp::FindQrCodes(frame);
+    REQUIRE(codes.size() == 2);
+    std::vector<std::string> texts = {codes[0].text, codes[1].text};
+    std::sort(texts.begin(), texts.end());
+    CHECK(texts == std::vector<std::string>{"https://a.co/1", "plain text"});
+}
+
+TEST_CASE("No QR code, or a damaged frame: nothing found") {
+    CHECK(gp::FindQrCodes(GreyFrame(gp::PixelFormat::NV12, 640, 360)).empty());
+    CHECK(gp::FindQrCodes(nullptr, 0, 0).empty());
+    gp::Frame shortFrame = FrameWith(EncodeQr("https://ex.com/s"), 640, 360, 100, 50, 6);
+    shortFrame.pixels.resize(shortFrame.pixels.size() - 1);
+    CHECK(gp::FindQrCodes(shortFrame).empty());
+}
+
+TEST_CASE("LinkIn opens only plain http and https links: what is shown is what opens") {
+    CHECK(gp::LinkIn("https://www.nintendo.com/x?y=1&z=%2F#top") ==
+          std::string("https://www.nintendo.com/x?y=1&z=%2F#top"));
     CHECK(gp::LinkIn("  HTTP://Example.com/A \r\n") == std::string("HTTP://Example.com/A"));
+    CHECK(gp::LinkIn("https://xn--bcher-kva.example/~a_b-c.d!$'()*+,;=:@[]") ==
+          std::string("https://xn--bcher-kva.example/~a_b-c.d!$'()*+,;=:@[]"));
+    const std::string longest = "https://a.com/" + std::string(2048 - 14, 'a');
+    CHECK(gp::LinkIn(longest) == longest);
+    CHECK_FALSE(gp::LinkIn(longest + "a"));
+
     CHECK_FALSE(gp::LinkIn("https://"));
+    CHECK_FALSE(gp::LinkIn("https://   "));
+    CHECK_FALSE(gp::LinkIn("https:///path"));
     CHECK_FALSE(gp::LinkIn("hello world"));
     CHECK_FALSE(gp::LinkIn("www.example.com"));
     CHECK_FALSE(gp::LinkIn("file:///C:/Windows/System32/cmd.exe"));
     CHECK_FALSE(gp::LinkIn("javascript:alert(1)"));
     CHECK_FALSE(gp::LinkIn("https://a.com/x y"));
     CHECK_FALSE(gp::LinkIn(std::string("https://a.com/\x01", 15)));
-    CHECK_FALSE(gp::LinkIn("https://a.com/" + std::string(2048, 'a')));
+    CHECK_FALSE(gp::LinkIn("https://a.com/\x7F"));
+    // Breaking out of a browser's "%1", or a backslash read as a slash.
+    for (const char* odd : {"\"", "\\", "<", ">", "^", "`", "{", "|", "}"}) {
+        CAPTURE(std::string(odd));
+        CHECK_FALSE(gp::LinkIn(std::string("https://evil.com") + odd + "@good.com"));
+    }
+    // Non-ASCII: right-to-left override (U+202E), zero-width space, a C1 control.
+    CHECK_FALSE(gp::LinkIn("https://good.com/\xE2\x80\xAEmoc.live"));
+    CHECK_FALSE(gp::LinkIn("https://go\xE2\x80\x8Bod.com"));
+    CHECK_FALSE(gp::LinkIn("https://good.com/\xC2\x85"));
+    // '%' only as %XX.
+    CHECK_FALSE(gp::LinkIn("https://a.com/%"));
+    CHECK_FALSE(gp::LinkIn("https://a.com/%4"));
+    CHECK_FALSE(gp::LinkIn("https://a.com/%zz"));
+}
+
+TEST_CASE("QrPicker: Q marks the first code, Q again the next, Q after the last cancels") {
+    gp::QrPicker picker;
+    CHECK_FALSE(picker.Picking());
+    CHECK_FALSE(picker.Start(0));  // none found
+    CHECK_FALSE(picker.Picking());
+
+    CHECK(picker.Start(2) == size_t{0});
+    CHECK(picker.Picking());
+    CHECK(picker.Next() == size_t{1});
+    CHECK_FALSE(picker.Next());  // third press: cancelled
+    CHECK_FALSE(picker.Picking());
+    CHECK_FALSE(picker.Chosen());
+
+    CHECK(picker.Start(1) == size_t{0});
+    CHECK_FALSE(picker.Next());  // one code: the second press cancels
+
+    CHECK(picker.Start(3) == size_t{0});
+    CHECK(picker.Next() == size_t{1});
+    CHECK(picker.Chosen() == size_t{1});  // the second passed: code 2 opens
+    CHECK_FALSE(picker.Picking());
+    CHECK_FALSE(picker.Chosen());  // once
+
+    CHECK(picker.Start(2) == size_t{0});
+    picker.Cancel();  // Esc
+    CHECK_FALSE(picker.Picking());
 }

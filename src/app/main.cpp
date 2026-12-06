@@ -9,7 +9,7 @@
 // times, evenly spaced, picture unchanged (not in the menu, not remembered).
 // Keys: F11 toggles borderless fullscreen, Esc leaves it. Up / Down volume,
 // M mute, J / K Audio Delay (sound earlier / later). F the FPS counter.
-// Q reads a QR code on screen and offers to open its link.
+// Q marks a QR code on screen; Q again the next; after 1 s its link opens.
 // The menu bar (windowed only) overrides the automatic choices; all its
 // settings live in App::settings. They and the windowed position are
 // remembered between runs (ticket 09, core/settings_file.h).
@@ -55,6 +55,7 @@ const int kMinVideoAreaWidthAt96Dpi = 480;  // 270 high
 constexpr UINT kGenerationFailed = WM_APP + 27;
 const UINT_PTR kStatsTimer = 1;
 const UINT_PTR kRunTimer = 2;
+const UINT_PTR kQrTimer = 3;  // the marked QR code is chosen when it fires
 
 struct App {
     App(HWND window, gp::MenuBar& menuBar, double tolerance, std::wstring settingsPath, std::string settingsOnDisk)
@@ -80,6 +81,8 @@ struct App {
     gp::Sound sound;  // started and stopped by the FeedKeeper; its settings persist
     gp::Feedback feedback;
     bool keyHelpShown = false;  // the H / F1 key list over the picture; never saved
+    gp::QrPicker qrPicker;           // the Q key's choice among...
+    std::vector<gp::FoundQr> qrCodes;  // ...the codes its first press found
     int statsLogged = 0;
     int secondsSinceStats = 0;
     gp::Fullscreen fullscreen;
@@ -220,9 +223,47 @@ void OpenInBrowser(std::wstring link) {
 }
 
 // Q and View > Scan QR code: reads a QR code in the picture now (a Console
-// asking to scan one with a phone). A web link is opened in the browser
-// after a Yes; other text is only shown. Never opens anything without asking.
+// asking to scan one with a phone). The first Q marks the first code found
+// (an outline on it, its link at the top); each Q within a second marks the
+// next; a Q after the last cancels. A second with no Q chooses the marked
+// one: a web link opens in the browser, other text is only shown.
+std::wstring Shortened(std::wstring text, size_t most) {
+    if (text.size() > most) text = text.substr(0, most - 1) + L"…";
+    return text;
+}
+
+void EndQrPick(App& app) {
+    KillTimer(app.window, kQrTimer);
+    app.presenter.ShowMarker(std::nullopt);
+    app.presenter.ShowText(gp::TextPlace::Top, {});
+}
+
+void MarkQrCode(App& app, size_t index) {
+    const gp::FoundQr& code = app.qrCodes[index];
+    const std::optional<std::string> link = gp::LinkIn(code.text);
+    const bool last = index + 1 == app.qrCodes.size();
+    gp::VideoAreaText text;
+    text.headline = L"QR code " + std::to_wstring(index + 1) + L" of " + std::to_wstring(app.qrCodes.size()) +
+                    (link ? L": opens in 1 s" : L": shows in 1 s");
+    text.detail = (link ? Shortened(Widen(*link), 80) : L"Not a link: " + Shortened(Widen(code.text), 60)) +
+                  (last ? L"\nQ: cancel" : L"\nQ: next code");
+    app.presenter.ShowMarker(code.corners);
+    app.presenter.ShowText(gp::TextPlace::Top, std::move(text), gp::QrPicker::kPickMs + 500);
+    SetTimer(app.window, kQrTimer, gp::QrPicker::kPickMs, nullptr);  // restarts the second
+    gp::Log("QR: code %zu of %zu marked (%s)", index + 1, app.qrCodes.size(), link ? "link" : "not a link");
+}
+
 void ScanQrCode(App& app) {
+    if (app.qrPicker.Picking()) {
+        if (const std::optional<size_t> next = app.qrPicker.Next()) {
+            MarkQrCode(app, *next);
+            return;
+        }
+        EndQrPick(app);
+        gp::Log("QR: cancelled");
+        app.feedback.Show("QR code cancelled");
+        return;
+    }
     const gp::FramePtr frame = app.feed.LatestPicture();
     if (!frame) {
         gp::Log("QR: no picture to scan");
@@ -230,23 +271,26 @@ void ScanQrCode(App& app) {
         return;
     }
     const ULONGLONG began = GetTickCount64();
-    const std::vector<std::string> texts = gp::FindQrTexts(*frame);
+    app.qrCodes = gp::FindQrCodes(*frame);
     gp::Log("QR: scanned %ux%u in %llu ms, %zu code(s) read", frame->width, frame->height, GetTickCount64() - began,
-            texts.size());
-    if (texts.empty()) {
+            app.qrCodes.size());
+    if (const std::optional<size_t> first = app.qrPicker.Start(app.qrCodes.size())) {
+        MarkQrCode(app, *first);
+    } else {
         app.feedback.Show("No QR code found");
-        return;
     }
-    const std::string& text = texts.front();
+}
+
+// A second passed with no Q: the marked code is the one.
+void ChooseQrCode(App& app) {
+    EndQrPick(app);
+    const std::optional<size_t> chosen = app.qrPicker.Chosen();
+    if (!chosen || *chosen >= app.qrCodes.size()) return;
+    const std::string text = app.qrCodes[*chosen].text;
     if (const std::optional<std::string> link = gp::LinkIn(text)) {
-        const std::wstring wide = Widen(*link);
-        const std::wstring ask = L"Open this link in your browser?\n\n" + wide;
-        if (MessageBoxW(app.window, ask.c_str(), L"QR code", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-            gp::Log("QR: link opened (%zu characters)", link->size());
-            OpenInBrowser(wide);
-        } else {
-            gp::Log("QR: link not opened");
-        }
+        gp::Log("QR: link opened (%zu characters)", link->size());
+        app.feedback.Show("Opening the link in your browser");
+        OpenInBrowser(Widen(*link));
         return;
     }
     gp::Log("QR: not a web link (%zu bytes), shown only", text.size());
@@ -716,6 +760,14 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         ShowKeyHelp(*app, false);
         return 0;
     }
+    // Esc also cancels a QR code pick, before leaving fullscreen.
+    if (app && message == WM_KEYDOWN && wParam == VK_ESCAPE && app->qrPicker.Picking()) {
+        app->qrPicker.Cancel();
+        EndQrPick(*app);
+        gp::Log("QR: cancelled (Esc)");
+        app->feedback.Show("QR code cancelled");
+        return 0;
+    }
     if (app && message == WM_POWERBROADCAST) app->keepAwake.PowerBroadcast(wParam, lParam);  // observes only
     if (app && app->fullscreen.HandleMessage(message, wParam, lParam, &handled)) return handled;
     if (app && app->feed.HandleMessage(message, wParam, lParam, &handled)) return handled;
@@ -841,6 +893,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             SettingsSecond(*app);
         }
         if (wParam == kRunTimer) PostMessageW(window, WM_CLOSE, 0, 0);
+        if (wParam == kQrTimer && app) ChooseQrCode(*app);
         return 0;
     case WM_ENDSESSION:
         // Sign-out or shutdown may end the process without WM_CLOSE.

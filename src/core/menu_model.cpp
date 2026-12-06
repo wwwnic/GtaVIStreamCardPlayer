@@ -136,7 +136,7 @@ const wchar_t kKeyLines[] = L"F11\tFullscreen on / off\n"
                             L"F\tFPS counter\n"
                             L"C\tShow clock and session time\n"
                             L"P\tPause or resume the session timer\n"
-                            L"Q\tScan a QR code on screen, open its link\n"
+                            L"Q\tScan QR code, Q again for the next\n"
                             L"H / F1\tShow or hide this key list";
 }  // namespace
 

@@ -252,6 +252,15 @@ public:
         texts_.ShowWithNextFrame(place, std::move(text));
     }
 
+    void ShowMarker(std::optional<PictureQuad> marker) {
+        {
+            std::lock_guard lock(textMutex_);
+            if (marker_ == marker) return;
+            marker_ = marker;
+        }
+        Repaint();
+    }
+
     void ShowPicture(bool visible) {
         if (pictureVisible_.exchange(visible) != visible) Repaint();
     }
@@ -1282,11 +1291,24 @@ private:
         }
         context_->OMSetRenderTargets(0, nullptr, nullptr);
         TextOverlay::Texts texts;
+        std::optional<PictureQuad> marker;
         {
             std::lock_guard lock(textMutex_);
             texts = texts_.All();
+            marker = marker_;
         }
-        overlay_.Draw(swapChain_.Get(), texts, backWidth_, backHeight_);
+        // The marker in back buffer pixels, on the picture as fitted.
+        if (marker && havePicture_ && pictureVisible_) {
+            const PictureRect fit = FitPicture(static_cast<int>(backWidth_), static_cast<int>(backHeight_),
+                                               static_cast<int>(pictureWidth_), static_cast<int>(pictureHeight_));
+            for (size_t i = 0; i < marker->size(); i += 2) {
+                (*marker)[i] = static_cast<float>(fit.x) + (*marker)[i] * static_cast<float>(fit.width);
+                (*marker)[i + 1] = static_cast<float>(fit.y) + (*marker)[i + 1] * static_cast<float>(fit.height);
+            }
+        } else {
+            marker.reset();
+        }
+        overlay_.Draw(swapChain_.Get(), texts, backWidth_, backHeight_, marker);
         // V-sync off (default): interval 0 = do not wait for the monitor; with
         // tearing allowed the frame goes out immediately and the FreeSync
         // display follows. On: wait for the refresh, no tearing flag. Ignored
@@ -1340,6 +1362,7 @@ private:
 
     std::mutex textMutex_;
     ShownTexts texts_;  // times from GetTickCount64
+    std::optional<PictureQuad> marker_;  // under textMutex_
     TextOverlay overlay_;  // presenting thread (and Start/Stop)
 
     std::mutex statsMutex_;
@@ -1436,6 +1459,7 @@ void Presenter::VideoAreaResized() { impl_->VideoAreaResized(); }
 void Presenter::ShowText(TextPlace place, VideoAreaText text, int durationMs) {
     impl_->ShowText(place, std::move(text), durationMs);
 }
+void Presenter::ShowMarker(std::optional<PictureQuad> marker) { impl_->ShowMarker(marker); }
 void Presenter::ShowTextWithNextFrame(TextPlace place, VideoAreaText text) {
     impl_->ShowTextWithNextFrame(place, std::move(text));
 }

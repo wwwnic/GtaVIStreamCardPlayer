@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "core/colour.h"
 #include "core/frame_schedule.h"
@@ -84,6 +85,11 @@ public:
     // the FPS counter, since Lossless Scaling counts every present as a game
     // frame. On a still picture it waits. Any thread.
     void ShowTextWithNextFrame(TextPlace place, VideoAreaText text);
+
+    // Outlines this part of the picture (the QR code the Q key marks), drawn
+    // over the picture with the texts; empty: none. Presents once when it
+    // changes, even on a still picture. Any thread.
+    void ShowMarker(std::optional<PictureQuad> marker);
 
     // false: the Video Area is black behind the texts (a state message is
     // showing); frames are still taken. Any thread.

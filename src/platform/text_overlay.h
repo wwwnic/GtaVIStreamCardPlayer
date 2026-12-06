@@ -9,6 +9,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 #include "core/shown_texts.h"
 #include "core/video_area_text.h"
@@ -33,8 +34,11 @@ public:
     // Lets go of the back buffer, before the swap chain's buffers are resized.
     void ReleaseTarget();
 
-    // Draws the non-empty texts over whatever the back buffer holds.
-    void Draw(IDXGISwapChain1* swapChain, const Texts& texts, uint32_t width, uint32_t height);
+    // Draws the non-empty texts over whatever the back buffer holds, after
+    // the marker (four corners in back buffer pixels, clockwise), if any: a
+    // bright outline with a dark edge, readable on any picture.
+    void Draw(IDXGISwapChain1* swapChain, const Texts& texts, uint32_t width, uint32_t height,
+              const std::optional<PictureQuad>& marker = std::nullopt);
 
 private:
     struct Impl;

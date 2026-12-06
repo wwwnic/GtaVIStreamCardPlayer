@@ -19,7 +19,7 @@ struct TextOverlay::Impl {
     ComPtr<ID2D1Device> device;
     ComPtr<ID2D1DeviceContext> context;
     ComPtr<ID2D1Bitmap1> target;  // the back buffer
-    ComPtr<ID2D1SolidColorBrush> headlineBrush, detailBrush, backingBrush;
+    ComPtr<ID2D1SolidColorBrush> headlineBrush, detailBrush, backingBrush, markerBrush;
     std::map<std::pair<float, bool>, ComPtr<IDWriteTextFormat>> formats;  // (size, bold)
 
     IDWriteTextFormat* Format(float size, bool bold) {
@@ -88,6 +88,21 @@ struct TextOverlay::Impl {
         return true;
     }
 
+    // The Q key's marked QR code: a dark band, a bright yellow line on it.
+    void DrawMarker(const PictureQuad& quad, uint32_t height) {
+        ComPtr<ID2D1PathGeometry> path;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (FAILED(factory->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
+        sink->BeginFigure(D2D1::Point2F(quad[0], quad[1]), D2D1_FIGURE_BEGIN_HOLLOW);
+        for (size_t i = 2; i < quad.size(); i += 2) sink->AddLine(D2D1::Point2F(quad[i], quad[i + 1]));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        if (FAILED(sink->Close())) return;
+        const float line = std::max(3.0f, static_cast<float>(height) * 0.006f);
+        backingBrush->SetOpacity(0.8f);
+        context->DrawGeometry(path.Get(), backingBrush.Get(), line * 2.2f);
+        context->DrawGeometry(path.Get(), markerBrush.Get(), line);
+    }
+
     void DrawOne(TextPlace place, const VideoAreaText& text, uint32_t width, uint32_t height) {
         const TextSizes sizes = SizeText(place, static_cast<int>(width), static_cast<int>(height));
         const bool help = place == TextPlace::Help;
@@ -151,6 +166,7 @@ bool TextOverlay::Attach(ID3D11Device* device) {
     if (SUCCEEDED(hr)) hr = impl->context->CreateSolidColorBrush(D2D1::ColorF(0.93f, 0.93f, 0.93f), &impl->headlineBrush);
     if (SUCCEEDED(hr)) hr = impl->context->CreateSolidColorBrush(D2D1::ColorF(0.72f, 0.72f, 0.72f), &impl->detailBrush);
     if (SUCCEEDED(hr)) hr = impl->context->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1.0f), &impl->backingBrush);
+    if (SUCCEEDED(hr)) hr = impl->context->CreateSolidColorBrush(D2D1::ColorF(1.0f, 0.82f, 0.1f), &impl->markerBrush);
     if (FAILED(hr)) {
         Log("Text: Direct2D/DirectWrite not available hr=0x%08lX; no text in the Video Area",
             static_cast<unsigned long>(hr));
@@ -172,13 +188,18 @@ void TextOverlay::ReleaseTarget() {
     impl_->target.Reset();
 }
 
-void TextOverlay::Draw(IDXGISwapChain1* swapChain, const Texts& texts, uint32_t width, uint32_t height) {
+void TextOverlay::Draw(IDXGISwapChain1* swapChain, const Texts& texts, uint32_t width, uint32_t height,
+                       const std::optional<PictureQuad>& marker) {
     if (!impl_ || width == 0 || height == 0) return;
-    if (std::all_of(texts.begin(), texts.end(), [](const VideoAreaText& text) { return text.Empty(); })) return;
+    if (!marker &&
+        std::all_of(texts.begin(), texts.end(), [](const VideoAreaText& text) { return text.Empty(); })) {
+        return;
+    }
     if (!impl_->EnsureTarget(swapChain)) return;
     ID2D1DeviceContext* context = impl_->context.Get();
     context->SetTarget(impl_->target.Get());
     context->BeginDraw();
+    if (marker) impl_->DrawMarker(*marker, height);
     for (size_t i = 0; i < kPlaces; i++) {
         if (!texts[i].Empty()) impl_->DrawOne(static_cast<TextPlace>(i), texts[i], width, height);
     }
