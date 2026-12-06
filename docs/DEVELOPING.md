@@ -76,6 +76,10 @@ Press R or select View > Colour range to step auto, limited, full (remembered as
 
 H or F1 shows the key list over the picture, centred (`TextPlace::Help`, drawn last, `KeyHelpText` in `core/menu_model.h`: the same lines as Help > Hotkeys); H, F1 or Esc hides it (Esc then does not leave fullscreen; the next Esc does). Left-aligned, a tab stop six detail-font ems wide for the key column. Sized to fit the smallest window (`SizeText`, checked in `tests/video_area_text_test.cpp`). Never saved. Showing or hiding it presents once, like a feedback line. Logs `Key: key list shown|hidden`.
 
+## QR code scan
+
+Press Q or choose View > Scan QR code to read a QR code in the picture (a Console asking to scan one with a phone). The FeedKeeper keeps the latest captured frame (`LatestPicture`, Playing only); `FindQrTexts` (`core/qr_scan.h`) takes its luma and runs quirc (`third_party/quirc`, ISC, v1.2 unchanged; mirrored codes too). A web link (`LinkIn`: http or https only, no spaces or control characters, at most 2048 characters) is shown in a Yes / No box and opened in the default browser only after Yes (`ShellExecuteW` on a short-lived STA thread). Any other text is only shown, never opened. No code: `No QR code found`; no picture: `No picture to scan`. Logs `QR: scanned WxH in N ms, N code(s) read`, then `link opened|not opened` or `not a web link` (lengths only, never the text). The test encodes real version 1 codes and reads them back from a 1080p YUY2 frame (`tests/qr_scan_test.cpp`).
+
 ## Lossless Scaling
 
 Use in-app Frame Generation or Lossless Scaling, never both: Lossless Scaling would count Generated Frames as real ones. The user's one-time setup guide is `docs/lossless-scaling-setup.md`, written in the user's vertical style (very short lines, one idea per line, no bullets); keep that style when editing it. What keeps the window a good target (ticket 10): the title is set once to exactly "GamePlayer" and never changed (no `SetWindowText`; debug numbers go to the log or the FPS counter, never the title); the exe is `GamePlayer.exe`; DXGI Alt+Enter is disabled and nothing calls `SetFullscreenState`; the Presenter presents only for a new Unique Frame, a resize, a device rebuild, or a text that appears or ends (the FPS counter never presents; the Frame rate override "60 fps (every frame)" passes Repeated Frames on too, so Lossless Scaling then sees 60); fullscreen uses `HWND_TOP`, never topmost, and hides the cursor after 2 s.
@@ -95,6 +99,7 @@ The pipeline has three stages (ADR 0002): Source, Processor, Presenter. Names fo
   - `colour.h`: the YUV to RGB numbers for a frame's colour range and matrix.
   - `generation_notice.h`: typed generation failure/fallback outcomes and an owned thread-safe mailbox for the window.
   - `presentation_info.h`: actual generation/upscale state and rolling successful-present counts for Shown; no refresh cap.
+  - `qr_scan.h`: the Q key's QR scan: a frame's luma, the codes quirc reads in it, and which text is a web link that may be opened.
   - `night_mode.h`: Night mode's choice (off, low, high), its strength and its word in the settings file.
   - `picture_fit.h`: where the 16:9 picture goes inside the Video Area, and whether Sharp Upscale is used for it.
   - `frame_schedule.h`: the timed sequence for one Unique Frame (when each Generated Frame and the Unique Frame are due, early drops, late skips, when not to generate).
@@ -134,6 +139,7 @@ The pipeline has three stages (ADR 0002): Source, Processor, Presenter. Names fo
 - `src/app/main.cpp`: the window. Opens with a 16:9 Video Area (1280x720, smaller if the monitor is), minimum 480x270 at 100% scaling, and keeps 16:9 while dragged and when moved to a monitor with other scaling (`WM_DPICHANGED`). Maximised, fullscreen, snaps and programmatic sizes may give other shapes; the picture then keeps its shape with black bars.
 - `third_party/doctest/`: the vendored test framework (one header).
 - `third_party/amf/`: the AMF SDK headers Frame Generation compiles against (MIT).
+- `third_party/quirc/`: QR code recognition for the Q key (ISC, v1.2, unchanged; built as its own C library).
 - `third_party/fsr1/`: the licence of the FSR 1 code in `sharp_upscale_shader.h` (MIT).
 - `prototype/`: the throwaway prototype from ticket 01. Reference only; not part of the app.
 

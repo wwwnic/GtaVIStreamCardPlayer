@@ -474,7 +474,7 @@ TEST_CASE("View > Colour range shows the choice, checked unless auto, and R is i
 TEST_CASE("The H key list has the same keys as Help > Hotkeys, and says how to close it") {
     const gp::VideoAreaText help = gp::KeyHelpText();
     CHECK(help.headline == L"Keys");
-    for (const wchar_t* key : {L"F11\t", L"\nN\t", L"\nR\t", L"\nG\t", L"\nH / F1\t"}) {
+    for (const wchar_t* key : {L"F11\t", L"\nN\t", L"\nR\t", L"\nG\t", L"\nQ\t", L"\nH / F1\t"}) {
         CAPTURE(std::wstring(key));
         CHECK(Contains(help.detail, key));
         CHECK(Contains(gp::HotkeysText(), key));

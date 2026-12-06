@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(GamePlayer LANGUAGES CXX)
+project(GamePlayer LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,8 +7,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Static runtime: the Viewer ships as one plain executable, no redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-add_compile_options(/W4 /permissive- /utf-8)
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/permissive-> /utf-8)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+
+# quirc (ISC): QR code recognition for the Q key. Vendored v1.2, unchanged.
+add_library(quirc STATIC
+    third_party/quirc/quirc.c
+    third_party/quirc/decode.c
+    third_party/quirc/identify.c
+    third_party/quirc/version_db.c
+)
+target_include_directories(quirc PUBLIC third_party/quirc)
+target_compile_definitions(quirc PRIVATE _CRT_SECURE_NO_WARNINGS)
 
 # Pure logic: no window, device or GPU. Everything here is unit-tested.
 add_library(gameplayer_core STATIC
@@ -39,8 +49,10 @@ add_library(gameplayer_core STATIC
     src/core/window_shape.cpp
     src/core/menu_model.cpp
     src/core/settings_file.cpp
+    src/core/qr_scan.cpp
 )
 target_include_directories(gameplayer_core PUBLIC src)
+target_link_libraries(gameplayer_core PRIVATE quirc)
 
 # The Viewer. Executable name must stay "GamePlayer" (Lossless Scaling profile).
 add_executable(GamePlayer WIN32
@@ -99,6 +111,7 @@ add_executable(gameplayer_tests
     tests/menu_model_test.cpp
     tests/settings_file_test.cpp
     tests/night_mode_test.cpp
+    tests/qr_scan_test.cpp
 )
 target_include_directories(gameplayer_tests PRIVATE third_party/doctest)
 target_link_libraries(gameplayer_tests PRIVATE gameplayer_core)

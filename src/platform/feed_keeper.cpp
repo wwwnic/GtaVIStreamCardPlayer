@@ -448,6 +448,12 @@ void FeedKeeper::Apply(RecoveryActions actions) {
     }
 }
 
+FramePtr FeedKeeper::LatestPicture() {
+    if (shown_ != VideoAreaState::Playing) return nullptr;
+    std::lock_guard<std::mutex> hold(latestLock_);
+    return latest_;
+}
+
 void FeedKeeper::RestartFeed() {
     const int64_t began = Now();
     sound_.Stop();
@@ -467,6 +473,10 @@ void FeedKeeper::RestartFeed() {
             frameSinceAwakeCheck_ = true;
             if (firstFrameWanted_.exchange(false)) {
                 PostMessageW(window, FeedEventMessage(), Pack(generation, kFirstFrame, SourceStage::Read), 0);
+            }
+            {
+                std::lock_guard<std::mutex> hold(latestLock_);
+                latest_ = captured;  // shared, never copied
             }
             toShow_.clear();
             const uint64_t uniqueBefore = processor_->Totals().unique;

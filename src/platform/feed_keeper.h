@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -85,6 +86,9 @@ public:
     void RestartSessionTimer();
     void ToggleSessionPause();
     std::wstring DailyPlayTime();
+    // The latest frame from the Capture Card while Playing (the Q key's QR
+    // scan); empty otherwise.
+    FramePtr LatestPicture();
 
 private:
     void Tick();
@@ -150,6 +154,8 @@ private:
     int ticks_ = 0;
     int64_t lastRestartMs_ = 0;              // how long the latest restart blocked the window's thread
     std::vector<TimedFrame> toShow_;         // the Source's thread only
+    std::mutex latestLock_;
+    FramePtr latest_;                        // set on the Source's thread, read on the window's
 };
 
 }  // namespace gp

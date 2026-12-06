@@ -95,6 +95,7 @@ MenuBar::MenuBar() {
     Append(view_, kMenuHalfHourClock, view.halfHourClock, false);
     Append(view_, kMenuHalfHourSession, view.halfHourSession, false);
     AppendMenuW(view_, MF_SEPARATOR, 0, nullptr);
+    Append(view_, kMenuScanQr, {L"Scan QR code…\tQ"}, false);
     Append(view_, kMenuRestartSessionTimer, {L"Restart session timer…"}, false);
     Append(view_, kMenuDailyPlayTime, {L"Daily play time…"}, false);
 

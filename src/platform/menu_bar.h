@@ -45,6 +45,7 @@ enum MenuCommand : UINT {
     kMenuDailyPlayTime,
     kMenuNightMode,
     kMenuColourRange,
+    kMenuScanQr,
     kMenuHotkeys = 1500,
     kMenuAbout,
     kMenuTargetMonitor = 1600,  // then one per kTargetRatePresets entry

@@ -9,6 +9,7 @@
 // times, evenly spaced, picture unchanged (not in the menu, not remembered).
 // Keys: F11 toggles borderless fullscreen, Esc leaves it. Up / Down volume,
 // M mute, J / K Audio Delay (sound earlier / later). F the FPS counter.
+// Q reads a QR code on screen and offers to open its link.
 // The menu bar (windowed only) overrides the automatic choices; all its
 // settings live in App::settings. They and the windowed position are
 // remembered between runs (ticket 09, core/settings_file.h).
@@ -22,10 +23,12 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/audio_controls.h"
 #include "core/menu_model.h"
+#include "core/qr_scan.h"
 #include "core/settings_file.h"
 #include "core/viewer_settings.h"
 #include "core/window_shape.h"
@@ -188,6 +191,67 @@ void ShowKeyHelp(App& app, bool show) {
     app.keyHelpShown = show;
     gp::Log("Key: key list %s", show ? "shown" : "hidden");
     app.presenter.ShowText(gp::TextPlace::Help, show ? gp::KeyHelpText() : gp::VideoAreaText{});
+}
+
+// QR text is usually UTF-8; anything else is read in the ANSI code page.
+std::wstring Widen(const std::string& text) {
+    if (text.empty()) return {};
+    for (const UINT page : {static_cast<UINT>(CP_UTF8), static_cast<UINT>(CP_ACP)}) {
+        const DWORD flags = page == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0;
+        const int size = MultiByteToWideChar(page, flags, text.data(), static_cast<int>(text.size()), nullptr, 0);
+        if (size <= 0) continue;
+        std::wstring wide(static_cast<size_t>(size), L'\0');
+        MultiByteToWideChar(page, flags, text.data(), static_cast<int>(text.size()), wide.data(), size);
+        return wide;
+    }
+    return {};
+}
+
+// The default browser, from a thread of its own: ShellExecute wants a
+// single-threaded apartment, and the window's thread is multithreaded.
+void OpenInBrowser(std::wstring link) {
+    std::thread([link = std::move(link)] {
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        const auto result = reinterpret_cast<INT_PTR>(
+            ShellExecuteW(nullptr, L"open", link.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+        gp::Log("QR: browser %s (%lld)", result > 32 ? "opened" : "did not open", static_cast<long long>(result));
+        if (SUCCEEDED(com)) CoUninitialize();
+    }).detach();
+}
+
+// Q and View > Scan QR code: reads a QR code in the picture now (a Console
+// asking to scan one with a phone). A web link is opened in the browser
+// after a Yes; other text is only shown. Never opens anything without asking.
+void ScanQrCode(App& app) {
+    const gp::FramePtr frame = app.feed.LatestPicture();
+    if (!frame) {
+        gp::Log("QR: no picture to scan");
+        app.feedback.Show("No picture to scan");
+        return;
+    }
+    const ULONGLONG began = GetTickCount64();
+    const std::vector<std::string> texts = gp::FindQrTexts(*frame);
+    gp::Log("QR: scanned %ux%u in %llu ms, %zu code(s) read", frame->width, frame->height, GetTickCount64() - began,
+            texts.size());
+    if (texts.empty()) {
+        app.feedback.Show("No QR code found");
+        return;
+    }
+    const std::string& text = texts.front();
+    if (const std::optional<std::string> link = gp::LinkIn(text)) {
+        const std::wstring wide = Widen(*link);
+        const std::wstring ask = L"Open this link in your browser?\n\n" + wide;
+        if (MessageBoxW(app.window, ask.c_str(), L"QR code", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            gp::Log("QR: link opened (%zu characters)", link->size());
+            OpenInBrowser(wide);
+        } else {
+            gp::Log("QR: link not opened");
+        }
+        return;
+    }
+    gp::Log("QR: not a web link (%zu bytes), shown only", text.size());
+    const std::wstring shown = L"This QR code is not a web link. It says:\n\n" + Widen(text);
+    MessageBoxW(app.window, shown.c_str(), L"QR code", MB_OK | MB_ICONINFORMATION);
 }
 
 void ToggleGeneration(App& app) {
@@ -364,6 +428,7 @@ void HandleMenuCommand(App& app, UINT id) {
     case gp::kMenuSharpUpscale: ToggleUpscale(app, false); break;
     case gp::kMenuNightMode: CycleNightMode(app); break;
     case gp::kMenuColourRange: CycleColourRange(app); break;
+    case gp::kMenuScanQr: ScanQrCode(app); break;
     case gp::kMenuGeneration: ToggleGeneration(app); break;
     case gp::kMenuVsync:
         if (s.generation != gp::GenerationFactor::Off) break;
@@ -703,6 +768,10 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
         }
         if (app && (wParam == 'H' || wParam == VK_F1)) {
             if (!(lParam & (1 << 30))) ShowKeyHelp(*app, !app->keyHelpShown);
+            return 0;
+        }
+        if (app && wParam == 'Q') {
+            if (!(lParam & (1 << 30))) ScanQrCode(*app);  // held Q scans once
             return 0;
         }
         if (app && wParam == 'G') {
