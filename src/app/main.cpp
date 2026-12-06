@@ -9,7 +9,7 @@
 // times, evenly spaced, picture unchanged (not in the menu, not remembered).
 // Keys: F11 toggles borderless fullscreen, Esc leaves it. Up / Down volume,
 // M mute, J / K Audio Delay (sound earlier / later). F the FPS counter.
-// Q marks a QR code on screen; Q again the next; after 1 s its link opens.
+// Q marks a QR code on screen; Q again the next; after 3 s its link opens.
 // The menu bar (windowed only) overrides the automatic choices; all its
 // settings live in App::settings. They and the windowed position are
 // remembered between runs (ticket 09, core/settings_file.h).
@@ -244,12 +244,12 @@ void MarkQrCode(App& app, size_t index) {
     const bool last = index + 1 == app.qrCodes.size();
     gp::VideoAreaText text;
     text.headline = L"QR code " + std::to_wstring(index + 1) + L" of " + std::to_wstring(app.qrCodes.size()) +
-                    (link ? L": opens in 1 s" : L": shows in 1 s");
+                    (link ? L": opens in 3 s" : L": shows in 3 s");
     text.detail = (link ? Shortened(Widen(*link), 80) : L"Not a link: " + Shortened(Widen(code.text), 60)) +
                   (last ? L"\nQ: cancel" : L"\nQ: next code");
     app.presenter.ShowMarker(code.corners);
     app.presenter.ShowText(gp::TextPlace::Top, std::move(text), gp::QrPicker::kPickMs + 500);
-    SetTimer(app.window, kQrTimer, gp::QrPicker::kPickMs, nullptr);  // restarts the second
+    SetTimer(app.window, kQrTimer, gp::QrPicker::kPickMs, nullptr);  // restarts the wait
     gp::Log("QR: code %zu of %zu marked (%s)", index + 1, app.qrCodes.size(), link ? "link" : "not a link");
 }
 

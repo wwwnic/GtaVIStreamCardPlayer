@@ -40,7 +40,7 @@ Only one program can use a capture card at a time: close OBS or the card's own s
 | U | Sharp upscale off / FSR 1 / AMD VideoSR (also sharpens a picture shown at its own size) |
 | N | Night mode off / low / high / auto (lifts dark scenes; auto follows the scene) |
 | R | Colour range auto / limited / full (fixes a washed-out picture or crushed blacks) |
-| Q | Scan QR codes on screen: marks one, opens its link after 1 s; Q again for the next, past the last (or Esc) cancels |
+| Q | Scan QR codes on screen: marks one, opens its link after 3 s; Q again for the next, past the last (or Esc) cancels |
 | H / F1 | Show or hide the key list over the picture (Esc closes it too) |
 | F | FPS counter |
 | C | Show or hide the clock and session time |

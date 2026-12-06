@@ -44,7 +44,7 @@ std::optional<std::string> LinkIn(std::string_view text);
 // marked code is the one chosen.
 class QrPicker {
 public:
-    static constexpr int kPickMs = 1000;
+    static constexpr int kPickMs = 3000;
 
     bool Picking() const { return marked_.has_value(); }
     // The first Q, with the number of codes it found: the code marked now
